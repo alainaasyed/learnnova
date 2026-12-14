@@ -1,0 +1,6 @@
+{
+  "name": "LearnMate AI",
+  "description": "Personal AI learning assistant that creates custom study plans and interactive quizzes based on your notes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

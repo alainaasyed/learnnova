@@ -1,0 +1,261 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isNonEmptyString(data.displayName, 120)
+        && isNonEmptyString(data.email, 254)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudyNote(data, userId) {
+      return data.keys().hasAll(['userId', 'title', 'subject', 'content', 'wordCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'title', 'subject', 'content', 'wordCount', 'createdAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && isNonEmptyString(data.title, 160)
+        && isNonEmptyString(data.subject, 80)
+        && isNonEmptyString(data.content, 50000)
+        && data.wordCount is int
+        && data.wordCount >= 0
+        && data.wordCount <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPace(pace) {
+      return pace in ['intensive', 'balanced', 'deep'];
+    }
+
+    function isValidStudyPlan(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'noteId', 'noteTitle', 'title', 'goal', 'pace',
+          'totalMinutes', 'keyConcepts', 'sessions', 'completedSessionIds',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'noteId', 'noteTitle', 'title', 'goal', 'pace',
+          'totalMinutes', 'keyConcepts', 'sessions', 'completedSessionIds',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && isValidId(data.noteId)
+        && isNonEmptyString(data.noteTitle, 160)
+        && isNonEmptyString(data.title, 160)
+        && isNonEmptyString(data.goal, 500)
+        && isValidPace(data.pace)
+        && data.totalMinutes is int
+        && data.totalMinutes >= 1
+        && data.totalMinutes <= 10000
+        && data.keyConcepts is list
+        && data.keyConcepts.size() >= 1
+        && data.keyConcepts.size() <= 15
+        && data.keyConcepts[0] is string
+        && data.sessions is list
+        && data.sessions.size() >= 1
+        && data.sessions.size() <= 14
+        && data.sessions[0] is map
+        && data.completedSessionIds is list
+        && data.completedSessionIds.size() <= 14
+        && (data.completedSessionIds.size() == 0 || data.completedSessionIds[0] is string)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDifficulty(diff) {
+      return diff in ['foundational', 'intermediate', 'exam-ready'];
+    }
+
+    function isValidQuiz(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'noteId', 'noteTitle', 'title', 'difficulty',
+          'questionCount', 'questions', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'noteId', 'noteTitle', 'title', 'difficulty',
+          'questionCount', 'questions', 'createdAt'
+        ])
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && isValidId(data.noteId)
+        && isNonEmptyString(data.noteTitle, 160)
+        && isNonEmptyString(data.title, 160)
+        && isValidDifficulty(data.difficulty)
+        && data.questionCount is int
+        && data.questionCount >= 1
+        && data.questionCount <= 20
+        && data.questions is list
+        && data.questions.size() >= 1
+        && data.questions.size() <= 20
+        && data.questions.size() == data.questionCount
+        && data.questions[0] is map
+        && data.createdAt is timestamp;
+    }
+
+    function isValidQuizAttempt(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'quizId', 'quizTitle', 'noteId', 'score',
+          'totalQuestions', 'percentage', 'selectedAnswers', 'missedTopics', 'completedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'quizId', 'quizTitle', 'noteId', 'score',
+          'totalQuestions', 'percentage', 'selectedAnswers', 'missedTopics', 'completedAt'
+        ])
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && isValidId(data.quizId)
+        && isNonEmptyString(data.quizTitle, 160)
+        && isValidId(data.noteId)
+        && data.score is int
+        && data.score >= 0
+        && data.score <= data.totalQuestions
+        && data.totalQuestions is int
+        && data.totalQuestions >= 1
+        && data.totalQuestions <= 20
+        && data.percentage is int
+        && data.percentage >= 0
+        && data.percentage <= 100
+        && data.selectedAnswers is list
+        && data.selectedAnswers.size() == data.totalQuestions
+        && data.selectedAnswers[0] is int
+        && data.missedTopics is list
+        && data.missedTopics.size() <= 20
+        && (data.missedTopics.size() == 0 || data.missedTopics[0] is string)
+        && data.completedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
+      allow delete: if false;
+
+      match /notes/{noteId} {
+        allow get: if isValidId(userId) && isValidId(noteId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId)
+          && isValidId(noteId)
+          && isOwner(userId)
+          && isValidStudyNote(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidId(noteId)
+          && isOwner(userId)
+          && isValidStudyNote(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'content', 'wordCount', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(noteId) && isOwner(userId);
+      }
+
+      match /studyPlans/{planId} {
+        allow get: if isValidId(userId) && isValidId(planId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId)
+          && isValidId(planId)
+          && isOwner(userId)
+          && isValidStudyPlan(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && exists(/databases/$(database)/documents/users/$(userId)/notes/$(incoming().noteId));
+        allow update: if isValidId(userId)
+          && isValidId(planId)
+          && isOwner(userId)
+          && isValidStudyPlan(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().noteId == existing().noteId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['completedSessionIds', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(planId) && isOwner(userId);
+      }
+
+      match /quizzes/{quizId} {
+        allow get: if isValidId(userId) && isValidId(quizId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId)
+          && isValidId(quizId)
+          && isOwner(userId)
+          && isValidQuiz(incoming(), userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && exists(/databases/$(database)/documents/users/$(userId)/notes/$(incoming().noteId));
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(quizId) && isOwner(userId);
+      }
+
+      match /quizAttempts/{attemptId} {
+        allow get: if isValidId(userId) && isValidId(attemptId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId)
+          && isValidId(attemptId)
+          && isOwner(userId)
+          && isValidQuizAttempt(incoming(), userId)
+          && incoming().completedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && exists(/databases/$(database)/documents/users/$(userId)/quizzes/$(incoming().quizId));
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(attemptId) && isOwner(userId);
+      }
+    }
+  }
+}
