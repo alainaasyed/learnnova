@@ -42,6 +42,28 @@ export function countWords(text: string): number {
   return trimmed.split(/\s+/).length;
 }
 
+const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder();
+
+export function truncateUtf8(text: string, maxBytes: number): string {
+  const encoded = utf8Encoder.encode(text);
+  if (encoded.length <= maxBytes) return text;
+  return utf8Decoder.decode(encoded.slice(0, maxBytes)).replace(/\uFFFD/g, '');
+}
+
+export function formatErrorMessage(error: unknown, fallback = 'An error occurred.'): string {
+  if (!(error instanceof Error)) return fallback;
+  try {
+    const parsed = JSON.parse(error.message);
+    if (parsed && typeof parsed.error === 'string') {
+      return parsed.error;
+    }
+  } catch {
+    // not JSON
+  }
+  return error.message || fallback;
+}
+
 export async function ensureUserProfile(user: User): Promise<void> {
   const path = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
@@ -182,9 +204,9 @@ export async function createNote(
   input: { title: string; subject: string; content: string }
 ): Promise<StudyNote> {
   const path = `users/${uid}/notes`;
-  const title = input.title.trim().slice(0, 160) || 'Untitled Note';
-  const subject = input.subject.trim().slice(0, 80) || 'General';
-  const content = input.content.trim().slice(0, 50000);
+  const title = truncateUtf8(input.title.trim(), 160) || 'Untitled Note';
+  const subject = truncateUtf8(input.subject.trim(), 80) || 'General';
+  const content = truncateUtf8(input.content.trim(), 49500);
   const wordCount = Math.min(100000, countWords(content));
 
   try {
@@ -219,9 +241,9 @@ export async function updateNote(
   input: { title: string; subject: string; content: string }
 ): Promise<{ title: string; subject: string; content: string; wordCount: number; updatedAt: Date }> {
   const path = `users/${uid}/notes/${noteId}`;
-  const title = input.title.trim().slice(0, 160) || 'Untitled Note';
-  const subject = input.subject.trim().slice(0, 80) || 'General';
-  const content = input.content.trim().slice(0, 50000);
+  const title = truncateUtf8(input.title.trim(), 160) || 'Untitled Note';
+  const subject = truncateUtf8(input.subject.trim(), 80) || 'General';
+  const content = truncateUtf8(input.content.trim(), 49500);
   const wordCount = Math.min(100000, countWords(content));
 
   try {
@@ -264,12 +286,12 @@ export async function createStudyPlan(
   const payload = {
     userId: uid,
     noteId: plan.noteId,
-    noteTitle: plan.noteTitle.slice(0, 160),
-    title: plan.title.slice(0, 160),
-    goal: plan.goal.slice(0, 500),
+    noteTitle: truncateUtf8(plan.noteTitle, 160) || 'Untitled Note',
+    title: truncateUtf8(plan.title, 160) || 'Study Plan',
+    goal: truncateUtf8(plan.goal, 500) || 'Master key concepts from your notes.',
     pace: plan.pace,
     totalMinutes: Math.min(10000, Math.max(1, Math.round(plan.totalMinutes))),
-    keyConcepts: plan.keyConcepts.slice(0, 15).map((c) => c.slice(0, 80)),
+    keyConcepts: plan.keyConcepts.slice(0, 15).map((c) => truncateUtf8(c, 80) || 'Concept'),
     sessions: plan.sessions.slice(0, 14),
     completedSessionIds: [] as string[],
     createdAt: serverTimestamp(),
@@ -340,8 +362,8 @@ export async function createQuiz(
   const payload = {
     userId: uid,
     noteId: quiz.noteId,
-    noteTitle: quiz.noteTitle.slice(0, 160),
-    title: quiz.title.slice(0, 160),
+    noteTitle: truncateUtf8(quiz.noteTitle, 160) || 'Untitled Note',
+    title: truncateUtf8(quiz.title, 160) || 'Practice Quiz',
     difficulty: quiz.difficulty,
     questionCount: boundedQuestions.length,
     questions: boundedQuestions,
@@ -392,13 +414,13 @@ export async function createQuizAttempt(
   const payload = {
     userId: uid,
     quizId: attempt.quizId,
-    quizTitle: attempt.quizTitle.slice(0, 160),
+    quizTitle: truncateUtf8(attempt.quizTitle, 160) || 'Practice Quiz',
     noteId: attempt.noteId,
     score: Math.max(0, Math.round(attempt.score)),
     totalQuestions: Math.max(1, Math.min(20, Math.round(attempt.totalQuestions))),
     percentage: Math.max(0, Math.min(100, Math.round(attempt.percentage))),
     selectedAnswers: attempt.selectedAnswers.slice(0, 20),
-    missedTopics: attempt.missedTopics.slice(0, 20).map((t) => t.slice(0, 60)),
+    missedTopics: attempt.missedTopics.slice(0, 20).map((t) => truncateUtf8(t, 60) || 'Concept'),
     completedAt: serverTimestamp(),
   };
 

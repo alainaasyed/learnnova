@@ -11,7 +11,7 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
-import { countWords } from '../lib/firestoreService';
+import { countWords, formatErrorMessage } from '../lib/firestoreService';
 import type { QuizDifficulty, StudyNote, StudyPace } from '../types/learning';
 
 interface NotesWorkspaceProps {
@@ -70,6 +70,8 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
   const [subject, setSubject] = useState('');
   const [content, setContent] = useState('');
   const [saving, setSaving] = useState(false);
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -142,6 +144,9 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
         });
         setJustSaved(true);
         return created;
+      } catch (err) {
+        setLocalError(formatErrorMessage(err, 'Unable to save note.'));
+        return null;
       } finally {
         setSaving(false);
       }
@@ -163,6 +168,9 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
           content: cleanContent,
           wordCount: countWords(cleanContent),
         };
+      } catch (err) {
+        setLocalError(formatErrorMessage(err, 'Unable to update note.'));
+        return null;
       } finally {
         setSaving(false);
       }
@@ -194,6 +202,8 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
       }
       setJustSaved(true);
       setTimeout(() => setJustSaved(false), 2000);
+    } catch (err) {
+      setLocalError(formatErrorMessage(err, 'Unable to save your note. Please try again.'));
     } finally {
       setSaving(false);
     }
@@ -211,24 +221,138 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
     await onGenerateQuiz(saved, questionCount, difficulty);
   }
 
-  function handleFileImport(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const text = typeof reader.result === 'string' ? reader.result : '';
-      if (!text.trim()) {
-        setLocalError('The selected file appears to be empty.');
+  function readFileAsText(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+      reader.onerror = () => reject(new Error('Could not read the selected file.'));
+      reader.readAsText(file);
+    });
+  }
+
+  function readFileAsBase64(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const commaIdx = result.indexOf(',');
+        resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+      };
+      reader.onerror = () => reject(new Error('Could not read the selected file.'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function processUploadedFile(file: File) {
+    setLocalError(null);
+    onClearError();
+    setUploadingFile(true);
+
+    try {
+      const lowerName = file.name.toLowerCase();
+      const baseName = file.name
+        .replace(/\.[^.]+$/, '')
+        .replace(/[_-]+/g, ' ')
+        .trim()
+        .slice(0, 140) || 'Uploaded Note';
+
+      const isTextFile =
+        file.type.startsWith('text/') ||
+        lowerName.endsWith('.txt') ||
+        lowerName.endsWith('.md') ||
+        lowerName.endsWith('.markdown') ||
+        lowerName.endsWith('.csv');
+
+      const isPdfOrImage =
+        file.type === 'application/pdf' ||
+        lowerName.endsWith('.pdf') ||
+        file.type === 'image/png' ||
+        file.type === 'image/jpeg' ||
+        file.type === 'image/webp' ||
+        file.type === 'image/gif' ||
+        /\.(png|jpe?g|webp|gif)$/.test(lowerName);
+
+      if (isTextFile) {
+        const text = (await readFileAsText(file)).trim();
+        if (!text) {
+          setLocalError('The selected file appears to be empty.');
+          return;
+        }
+        await onCreateNote({
+          title: baseName,
+          subject: 'Uploaded Notes',
+          content: text,
+        });
+        setJustSaved(true);
+        setTimeout(() => setJustSaved(false), 2000);
         return;
       }
-      const baseName = file.name.replace(/\.(txt|md|markdown)$/i, '').replace(/[_-]+/g, ' ');
-      if (!title.trim()) setTitle(baseName.slice(0, 140));
-      if (!subject.trim()) setSubject('Imported Notes');
-      setContent(text.slice(0, 50000));
-      setLocalError(null);
-    };
-    reader.readAsText(file);
+
+      if (isPdfOrImage) {
+        if (file.size > 8 * 1024 * 1024) {
+          setLocalError('Please choose a PDF or image smaller than 8 MB.');
+          return;
+        }
+        let mimeType = file.type;
+        if (!mimeType) {
+          if (lowerName.endsWith('.pdf')) mimeType = 'application/pdf';
+          else if (lowerName.endsWith('.png')) mimeType = 'image/png';
+          else if (lowerName.endsWith('.webp')) mimeType = 'image/webp';
+          else if (lowerName.endsWith('.gif')) mimeType = 'image/gif';
+          else mimeType = 'image/jpeg';
+        }
+
+        const base64Data = await readFileAsBase64(file);
+        const res = await fetch('/api/ai/extract-note', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileName: file.name,
+            mimeType,
+            base64Data,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error || 'Could not extract notes from the uploaded file.');
+        }
+
+        await onCreateNote({
+          title: data.title || baseName,
+          subject: data.subject || 'Uploaded Notes',
+          content: data.content,
+        });
+        setJustSaved(true);
+        setTimeout(() => setJustSaved(false), 2000);
+        return;
+      }
+
+      setLocalError(
+        'Unsupported file format. Upload a PDF, image (PNG/JPG/WEBP), TXT, or Markdown (.md) file.'
+      );
+    } catch (err) {
+      setLocalError(
+        formatErrorMessage(err, 'Unable to upload this note. Please check the file and try again.')
+      );
+    } finally {
+      setUploadingFile(false);
+    }
+  }
+
+  function handleFileImport(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
     e.target.value = '';
+    if (!file) return;
+    void processUploadedFile(file);
+  }
+
+  function handleDrop(e: React.DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    setIsDraggingFile(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      void processUploadedFile(file);
+    }
   }
 
   const displayError = localError || actionError;
@@ -381,7 +505,17 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
 
         {/* Main Note Editor & AI Synthesis Deck */}
         <section className="lg:col-span-8 xl:col-span-9 space-y-6">
-          <div className="bg-white border border-slate-200 rounded-xl p-6 lg:p-8">
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDraggingFile(true);
+            }}
+            onDragLeave={() => setIsDraggingFile(false)}
+            onDrop={handleDrop}
+            className={`bg-white border rounded-xl p-6 lg:p-8 transition-colors ${
+              isDraggingFile ? 'border-blue-700 bg-blue-50/30' : 'border-slate-200'
+            }`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-4 pb-5 mb-6 border-b border-slate-200">
               <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
                 <span>{activeNote ? 'Editing saved note' : 'New study note'}</span>
@@ -405,23 +539,33 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".txt,.md,.markdown"
+                  accept=".txt,.md,.markdown,.csv,.pdf,.png,.jpg,.jpeg,.webp,.gif,application/pdf,image/*"
                   onChange={handleFileImport}
                   className="hidden"
                 />
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  disabled={uploadingFile || saving}
+                  className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
                 >
-                  <FileUp className="w-3.5 h-3.5" />
-                  Import .txt / .md
+                  {uploadingFile ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Uploading note...
+                    </>
+                  ) : (
+                    <>
+                      <FileUp className="w-3.5 h-3.5" />
+                      Upload PDF / Image / Text
+                    </>
+                  )}
                 </button>
 
                 <button
                   type="button"
                   onClick={handleSaveClick}
-                  disabled={saving || (!isDirty && Boolean(activeNote))}
+                  disabled={saving || uploadingFile || (!isDirty && Boolean(activeNote))}
                   className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
                 >
                   {saving ? (
@@ -499,6 +643,16 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
             </div>
           </div>
 
+          {/* Inline error feedback near generators */}
+          {displayError && (
+            <div
+              role="alert"
+              className="p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-800"
+            >
+              {displayError}
+            </div>
+          )}
+
           {/* Two-column AI Generation Controls (No nested card-in-card clutter) */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Study Plan Generator */}
@@ -564,7 +718,7 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={handleCreatePlanClick}
-                disabled={generatingPlan || generatingQuiz || saving}
+                disabled={generatingPlan || generatingQuiz || saving || uploadingFile}
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
                 {generatingPlan ? (
@@ -645,7 +799,7 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={handleCreateQuizClick}
-                disabled={generatingQuiz || generatingPlan || saving}
+                disabled={generatingQuiz || generatingPlan || saving || uploadingFile}
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
                 {generatingQuiz ? (

@@ -18,6 +18,7 @@ import {
   deleteStudyPlanById,
   ensureUserProfile,
   fetchUserWorkspace,
+  formatErrorMessage,
   SAMPLE_NOTES,
   updateCompletedSessions,
   updateNote,
@@ -192,6 +193,35 @@ export default function App() {
     }
   }
 
+  async function postAiJson<T>(url: string, body: Record<string, unknown>): Promise<T> {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const raw = await res.text();
+    let parsed: Record<string, unknown> = {};
+    if (raw) {
+      try {
+        parsed = JSON.parse(raw) as Record<string, unknown>;
+      } catch {
+        throw new Error(
+          res.ok
+            ? 'Received an unexpected response from the AI service.'
+            : `AI endpoint unavailable (${res.status}). If running on Vercel, ensure /api/ai routes are deployed and GEMINI_API_KEY is configured.`
+        );
+      }
+    }
+    if (!res.ok) {
+      throw new Error(
+        typeof parsed.error === 'string'
+          ? parsed.error
+          : `Request failed with status ${res.status}.`
+      );
+    }
+    return parsed as T;
+  }
+
   async function handleGenerateStudyPlan(
     note: StudyNote,
     pace: StudyPace,
@@ -201,21 +231,20 @@ export default function App() {
     setGeneratingPlan(true);
     setActionError(null);
     try {
-      const res = await fetch('/api/ai/study-plan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          noteTitle: note.title,
-          subject: note.subject,
-          content: note.content,
-          pace,
-          customGoal,
-        }),
+      const data = await postAiJson<{
+        title: string;
+        goal: string;
+        pace: StudyPace;
+        totalMinutes: number;
+        keyConcepts: string[];
+        sessions: StudyPlan['sessions'];
+      }>('/api/ai/study-plan', {
+        noteTitle: note.title,
+        subject: note.subject,
+        content: note.content,
+        pace,
+        customGoal,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not generate study plan.');
-      }
 
       const savedPlan = await createStudyPlan(user.uid, {
         noteId: note.id,
@@ -233,7 +262,7 @@ export default function App() {
       setActiveTab('study-plan');
     } catch (err) {
       setActionError(
-        err instanceof Error ? err.message : 'Unable to generate study plan right now.'
+        formatErrorMessage(err, 'Unable to generate study plan right now.')
       );
     } finally {
       setGeneratingPlan(false);
@@ -253,22 +282,18 @@ export default function App() {
     }
     setActionError(null);
     try {
-      const res = await fetch('/api/ai/quiz', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          noteTitle: note.title,
-          subject: note.subject,
-          content: note.content,
-          questionCount,
-          difficulty,
-          focusTopic,
-        }),
+      const data = await postAiJson<{
+        title: string;
+        difficulty: QuizDifficulty;
+        questions: Quiz['questions'];
+      }>('/api/ai/quiz', {
+        noteTitle: note.title,
+        subject: note.subject,
+        content: note.content,
+        questionCount,
+        difficulty,
+        focusTopic,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not generate quiz.');
-      }
 
       const savedQuiz = await createQuiz(user.uid, {
         noteId: note.id,
@@ -282,7 +307,7 @@ export default function App() {
       setActiveQuizId(savedQuiz.id);
       setActiveTab('quizzes');
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Unable to generate quiz right now.');
+      setActionError(formatErrorMessage(err, 'Unable to generate quiz right now.'));
     } finally {
       setGeneratingQuiz(false);
       setGeneratingTopicQuiz(null);
