@@ -312,15 +312,30 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
             base64Data,
           }),
         });
-        const data = await res.json();
+        const raw = await res.text();
+        let data: Record<string, unknown> = {};
+        if (raw) {
+          try {
+            data = JSON.parse(raw) as Record<string, unknown>;
+          } catch {
+            throw new Error(
+              `AI endpoint unavailable (${res.status}). Make sure the latest code is deployed and GEMINI_API_KEY is configured.`
+            );
+          }
+        }
         if (!res.ok) {
-          throw new Error(data.error || 'Could not extract notes from the uploaded file.');
+          throw new Error(
+            typeof data.error === 'string'
+              ? data.error
+              : 'Could not extract notes from the uploaded file.'
+          );
         }
 
         await onCreateNote({
-          title: data.title || baseName,
-          subject: data.subject || 'Uploaded Notes',
-          content: data.content,
+          title: typeof data.title === 'string' && data.title ? data.title : baseName,
+          subject:
+            typeof data.subject === 'string' && data.subject ? data.subject : 'Uploaded Notes',
+          content: typeof data.content === 'string' ? data.content : '',
         });
         setJustSaved(true);
         setTimeout(() => setJustSaved(false), 2000);

@@ -182,11 +182,24 @@ export const QuizView: React.FC<QuizViewProps> = ({
           correctOption: question.options[question.correctIndex],
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not load tutor explanation.');
+      const raw = await res.text();
+      let data: Record<string, unknown> = {};
+      if (raw) {
+        try {
+          data = JSON.parse(raw) as Record<string, unknown>;
+        } catch {
+          throw new Error(`Tutor endpoint unavailable (${res.status}).`);
+        }
       }
-      setTutorExplanations((prev) => ({ ...prev, [currentIndex]: data.explanation }));
+      if (!res.ok) {
+        throw new Error(
+          typeof data.error === 'string' ? data.error : 'Could not load tutor explanation.'
+        );
+      }
+      if (typeof data.explanation === 'string') {
+        const text = data.explanation;
+        setTutorExplanations((prev) => ({ ...prev, [currentIndex]: text }));
+      }
     } catch (err) {
       setExplainError(err instanceof Error ? err.message : 'Unable to reach AI tutor.');
     } finally {

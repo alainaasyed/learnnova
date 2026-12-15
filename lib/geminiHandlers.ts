@@ -30,6 +30,12 @@ function isTransientDemandError(error: unknown): boolean {
   );
 }
 
+function isQuotaError(error: unknown): boolean {
+  const raw = error instanceof Error ? error.message : String(error);
+  const status = (error as { status?: number })?.status;
+  return status === 429 || raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED');
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -56,6 +62,9 @@ async function generateWithResilience(
       });
     } catch (error) {
       lastError = error;
+      if (isQuotaError(error)) {
+        break;
+      }
       if (!isTransientDemandError(error)) {
         throw error;
       }
@@ -65,8 +74,8 @@ async function generateWithResilience(
     }
   }
 
-  // Fallback to gemini-3.5-flash-lite during temporary demand spikes
-  if (isTransientDemandError(lastError)) {
+  // Fallback to gemini-3.5-flash-lite on quota exhaustion or temporary demand spikes
+  if (isQuotaError(lastError) || isTransientDemandError(lastError)) {
     return await ai.models.generateContent({
       model: FALLBACK_MODEL,
       contents: params.contents as never,
@@ -110,7 +119,8 @@ export function extractGeminiError(error: unknown): { status: number; message: s
   if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
     return {
       status: 429,
-      message: 'AI request quota temporarily reached. Please wait a moment and try again.',
+      message:
+        'Free-tier daily Gemini API quota reached. Select a billing-enabled API key in Settings > Secrets to raise your quota, or try again after the daily reset.',
     };
   }
   if (raw.includes('503') || raw.includes('UNAVAILABLE') || raw.includes('high demand')) {
