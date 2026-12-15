@@ -1,4 +1,5 @@
 {
+  "installCommand": "npm install --legacy-peer-deps --include=dev",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
