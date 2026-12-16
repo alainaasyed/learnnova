@@ -1,69 +1,35 @@
+// LOCAL development / self-hosted server.
+// On Vercel this file is NOT used – the functions in /api are used instead.
 import 'dotenv/config';
 import express, { Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import {
-  explainQuizConcept,
-  extractGeminiError,
-  extractNotesFromFile,
-  generateQuizFromNotes,
-  generateStudyPlanFromNotes,
-} from './lib/geminiHandlers.js';
+import { explainAnswer, generateQuiz, generateStudyPlan } from './server/ai.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
 const PORT = Number(process.env.PORT || 3000);
 
 const app = express();
-app.use(express.json({ limit: '12mb' }));
+app.use(express.json({ limit: '1mb' }));
 
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
 app.post('/api/ai/study-plan', async (req: Request, res: Response) => {
-  try {
-    const result = await generateStudyPlanFromNotes(req.body ?? {});
-    res.status(result.status).json(result.payload);
-  } catch (error) {
-    console.error('Error generating study plan:', error);
-    const err = extractGeminiError(error);
-    res.status(err.status).json({ error: err.message });
-  }
+  const result = await generateStudyPlan(req.body);
+  res.status(result.status).json(result.body);
 });
 
 app.post('/api/ai/quiz', async (req: Request, res: Response) => {
-  try {
-    const result = await generateQuizFromNotes(req.body ?? {});
-    res.status(result.status).json(result.payload);
-  } catch (error) {
-    console.error('Error generating quiz:', error);
-    const err = extractGeminiError(error);
-    res.status(err.status).json({ error: err.message });
-  }
+  const result = await generateQuiz(req.body);
+  res.status(result.status).json(result.body);
 });
 
 app.post('/api/ai/explain', async (req: Request, res: Response) => {
-  try {
-    const result = await explainQuizConcept(req.body ?? {});
-    res.status(result.status).json(result.payload);
-  } catch (error) {
-    console.error('Error explaining concept:', error);
-    const err = extractGeminiError(error);
-    res.status(err.status).json({ error: err.message });
-  }
-});
-
-app.post('/api/ai/extract-note', async (req: Request, res: Response) => {
-  try {
-    const result = await extractNotesFromFile(req.body ?? {});
-    res.status(result.status).json(result.payload);
-  } catch (error) {
-    console.error('Error extracting notes from file:', error);
-    const err = extractGeminiError(error);
-    res.status(err.status).json({ error: err.message });
-  }
+  const result = await explainAnswer(req.body);
+  res.status(result.status).json(result.body);
 });
 
 async function startServer() {
@@ -83,7 +49,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`LearnMate AI server running on http://0.0.0.0:${PORT}`);
+    console.log(`LearnMate AI server running on http://localhost:${PORT}`);
   });
 }
 
