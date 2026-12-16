@@ -1,8 +1,17 @@
 {
-  "installCommand": "npm install",
+  "installCommand": "npm install --legacy-peer-deps --include=dev",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/**/*.ts": { "maxDuration": 60 }
-  }
+    "api/**/*.ts": {
+      "maxDuration": 60,
+      "includeFiles": "lib/**"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/((?!api/).*)",
+      "destination": "/index.html"
+    }
+  ]
 }
