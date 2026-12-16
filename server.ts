@@ -8,7 +8,7 @@ import {
   extractNotesFromFile,
   generateQuizFromNotes,
   generateStudyPlanFromNotes,
-} from './lib/geminiHandlers';
+} from './lib/geminiHandlers.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

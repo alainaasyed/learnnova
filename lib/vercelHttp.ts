@@ -1,9 +1,13 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { extractGeminiError } from './geminiHandlers';
+import { extractGeminiError } from './geminiHandlers.js';
 
 type NodeReq = IncomingMessage & { body?: unknown };
 
 export async function readJsonBody(req: NodeReq): Promise<Record<string, unknown>> {
+  if (typeof req.body === 'string') {
+    const trimmed = req.body.trim();
+    return trimmed ? (JSON.parse(trimmed) as Record<string, unknown>) : {};
+  }
   if (req.body && typeof req.body === 'object') {
     return req.body as Record<string, unknown>;
   }
