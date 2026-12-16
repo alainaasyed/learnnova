@@ -11,8 +11,49 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
+import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { countWords, formatErrorMessage } from '../lib/firestoreService';
 import type { QuizDifficulty, StudyNote, StudyPace } from '../types/learning';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+function looksLikeRawPdfContent(text: string): boolean {
+  const sample = text.trimStart().slice(0, 400);
+  return sample.startsWith('%PDF-') || (sample.includes('endobj') && sample.includes('/Type/Catalog'));
+}
+
+async function extractPdfTextClientSide(file: File): Promise<{ text: string; pageCount: number }> {
+  const buffer = await file.arrayBuffer();
+  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+  const pdf = await loadingTask.promise;
+  const pageCount = pdf.numPages;
+  const pagesToRead = Math.min(pageCount, 80);
+  const chunks: string[] = [];
+  let totalChars = 0;
+
+  for (let i = 1; i <= pagesToRead; i++) {
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    const pageText = content.items
+      .map((item) => ('str' in item ? item.str : ''))
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (pageText) {
+      chunks.push(`--- Page ${i} ---\n${pageText}`);
+      totalChars += pageText.length;
+    }
+    if (totalChars >= 42000) {
+      break;
+    }
+  }
+
+  return {
+    text: chunks.join('\n\n').trim(),
+    pageCount,
+  };
+}
 
 interface NotesWorkspaceProps {
   userDisplayName: string;
@@ -131,6 +172,13 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
 
     if (cleanContent.length < 20) {
       setLocalError('Please enter at least 20 characters of notes before saving or generating.');
+      return null;
+    }
+
+    if (looksLikeRawPdfContent(cleanContent)) {
+      setLocalError(
+        'This note contains raw PDF file code instead of readable text. Please delete this note and re-upload your PDF.'
+      );
       return null;
     }
 
@@ -289,8 +337,32 @@ export const NotesWorkspace: React.FC<NotesWorkspaceProps> = ({
       }
 
       if (isPdfOrImage) {
-        if (file.size > 8 * 1024 * 1024) {
-          setLocalError('Please choose a PDF or image smaller than 8 MB.');
+        const isPdf = file.type === 'application/pdf' || lowerName.endsWith('.pdf');
+
+        if (isPdf) {
+          try {
+            const { text: pdfText } = await extractPdfTextClientSide(file);
+            if (pdfText.length >= 80) {
+              await onCreateNote({
+                title: baseName,
+                subject: 'Uploaded Notes',
+                content: pdfText,
+              });
+              setJustSaved(true);
+              setTimeout(() => setJustSaved(false), 2000);
+              return;
+            }
+          } catch (pdfErr) {
+            console.warn('Client-side PDF text extraction fell back to AI OCR:', pdfErr);
+          }
+        }
+
+        if (file.size > 3.2 * 1024 * 1024) {
+          setLocalError(
+            isPdf
+              ? 'This scanned PDF is larger than 3 MB and has no selectable text. Please upload a smaller PDF (under 3 MB) or export a few pages as images.'
+              : 'Please choose an image smaller than 3 MB.'
+          );
           return;
         }
         let mimeType = file.type;
